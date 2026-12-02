@@ -68,8 +68,8 @@ async function callGroq(prompt) {
       Authorization: "Bearer " + API_KEY,
     },
     body: JSON.stringify({
-      model: "llama-3.3-70b-versatile",
-      max_tokens: 1024,
+      model: "openai/gpt-oss-120b",
+      max_tokens: 4096,
       messages: [{ role: "user", content: prompt }],
     }),
   });
