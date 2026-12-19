@@ -61,20 +61,28 @@ async function callOpenAI(prompt) {
 }
 
 async function callGroq(prompt) {
+  const model = process.env.AI_MODEL || "openai/gpt-oss-120b";
+  const body = {
+    model,
+    max_tokens: 2000,
+    messages: [{ role: "user", content: prompt }],
+  };
+  if (model.startsWith("openai/gpt-oss")) body.reasoning_effort = "low";
+
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: "Bearer " + API_KEY,
     },
-    body: JSON.stringify({
-      model: "openai/gpt-oss-120b",
-      max_tokens: 4096,
-      messages: [{ role: "user", content: prompt }],
-    }),
+    body: JSON.stringify(body),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data?.error?.message || `Groq API error (${res.status})`);
+  if (!res.ok) {
+    const e = new Error(data?.error?.message || `Groq API error (${res.status})`);
+    e.status = res.status;
+    throw e;
+  }
   return (data?.choices?.[0]?.message?.content || "").trim();
 }
 
@@ -99,9 +107,13 @@ module.exports = async (req, res) => {
       res.status(400).json({ error: "Missing 'prompt' in request body." });
       return;
     }
+    if (prompt.length > 16000) {
+      res.status(413).json({ error: "Input too large. Use a shorter PDF or text." });
+      return;
+    }
     const text = await generateText(prompt);
     res.status(200).json({ text });
   } catch (err) {
-    res.status(500).json({ error: err.message || "Server error" });
+    res.status(err.status === 429 ? 429 : 500).json({ error: err.message || "Server error" });
   }
 };
