@@ -292,12 +292,17 @@ function chunkText(text, chunkSize = 6000){
 
 // The API key lives only on the server (see backend/.env). The browser
 // never sees it — it just asks our own backend to do the AI call.
-async function callAI(prompt){
+async function callAI(prompt, attempt = 0){
   const response = await fetch("/api/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt })
   });
+  // Free-tier rate limit: wait and retry automatically
+  if(response.status === 429 && attempt < 4){
+    await new Promise(r => setTimeout(r, 8000 + attempt * 4000));
+    return callAI(prompt, attempt + 1);
+  }
   if(!response.ok){
     let detail = "";
     try{ detail = (await response.json()).error || ""; }catch(e){}
@@ -341,7 +346,7 @@ async function generateSummary(text, length){
 // Structured-output prompting for key points
 async function generateKeyPoints(text, length){
   const countMap = { short: "6-8", medium: "8-10", long: "10-14" };
-  const prompt = `Extract the ${countMap[length]} most important key points from the study material below, suitable for quick exam revision. Return ONLY a valid JSON array of short strings (each one key point), with no markdown formatting, no code fences, and no extra commentary.\n\nTEXT:\n"""${text.slice(0, 12000)}"""`;
+  const prompt = `Extract the ${countMap[length]} most important key points from the study material below, suitable for quick exam revision. Return ONLY a valid JSON array of short strings (each one key point), with no markdown formatting, no code fences, and no extra commentary.\n\nTEXT:\n"""${text.slice(0, 8000)}"""`;
   const raw = await callAI(prompt);
   try{
     return JSON.parse(stripCodeFence(raw));
@@ -353,7 +358,7 @@ async function generateKeyPoints(text, length){
 
 // Chain-of-thought prompting for important questions
 async function generateQuestions(text, count){
-  const prompt = `You are creating exam preparation material. First silently identify the ${count} most important, exam-worthy concepts in the study material below. Then, for each concept, frame one clear important question and write a concise model answer (2-4 sentences) based only on the material.\n\nReturn ONLY a valid JSON array with no markdown formatting, no code fences, and no extra commentary, in this exact shape:\n[{"question": "...", "answer": "..."}]\n\nTEXT:\n"""${text.slice(0, 12000)}"""`;
+  const prompt = `You are creating exam preparation material. First silently identify the ${count} most important, exam-worthy concepts in the study material below. Then, for each concept, frame one clear important question and write a concise model answer (2-4 sentences) based only on the material.\n\nReturn ONLY a valid JSON array with no markdown formatting, no code fences, and no extra commentary, in this exact shape:\n[{"question": "...", "answer": "..."}]\n\nTEXT:\n"""${text.slice(0, 8000)}"""`;
   const raw = await callAI(prompt);
   try{
     return JSON.parse(stripCodeFence(raw));
@@ -368,7 +373,9 @@ async function generateNotes(){
   const text = currentInputMode === 'upload' ? sourceText : document.getElementById('pasteText').value.trim();
 
   if(!text || text.length < 30){
-    showError("Please upload a PDF or paste some text first (at least a few sentences).");
+    showError(currentInputMode === 'upload'
+      ? "No readable text found. This may be a scanned PDF. Try pasting the text instead."
+      : "Please paste at least a few sentences first.");
     return;
   }
 
@@ -381,11 +388,9 @@ async function generateNotes(){
   showLoading();
 
   try{
-    const [summary, keypoints, questions] = await Promise.all([
-      generateSummary(text, length),
-      generateKeyPoints(text, length),
-      generateQuestions(text, qCount)
-    ]);
+    const summary = await generateSummary(text, length);
+    const keypoints = await generateKeyPoints(text, length);
+    const questions = await generateQuestions(text, qCount);
     results = { summary, keypoints, questions };
     document.getElementById('nbTabs').style.display = 'flex';
     document.getElementById('exportTxt').disabled = false;
