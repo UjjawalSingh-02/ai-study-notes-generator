@@ -290,6 +290,32 @@ function chunkText(text, chunkSize = 6000){
   return chunks;
 }
 
+// For big documents: pick a few chunks spread evenly across the whole text
+function pickChunks(chunks, maxChunks = 5){
+  if(chunks.length <= maxChunks) return chunks;
+  const picked = [];
+  for(let i = 0; i < maxChunks; i++){
+    picked.push(chunks[Math.round(i * (chunks.length - 1) / (maxChunks - 1))]);
+  }
+  return picked;
+}
+
+// For key points / questions: ~8000 chars sampled from start, middle and end
+function sampleText(text, total = 6000){
+  if(text.length <= total) return text;
+  const parts = 4, size = Math.floor(total / parts), out = [];
+  for(let i = 0; i < parts; i++){
+    const start = Math.floor(i * (text.length - size) / (parts - 1));
+    out.push(text.slice(start, start + size));
+  }
+  return out.join("\n...\n");
+}
+
+function setProgress(msg){
+  const p = document.querySelector('#nbContent .loading p');
+  if(p) p.textContent = msg;
+}
+
 // The API key lives only on the server (see backend/.env). The browser
 // never sees it — it just asks our own backend to do the AI call.
 async function callAI(prompt, attempt = 0){
@@ -300,6 +326,7 @@ async function callAI(prompt, attempt = 0){
   });
   // Free-tier rate limit: wait and retry automatically
   if(response.status === 429 && attempt < 4){
+    setProgress("Server is busy, waiting a few seconds and retrying...");
     await new Promise(r => setTimeout(r, 8000 + attempt * 4000));
     return callAI(prompt, attempt + 1);
   }
@@ -325,28 +352,14 @@ async function generateSummary(text, length){
     medium: "in 150-220 words",
     long: "in 300-400 words, organized into short paragraphs by sub-topic"
   };
-  const chunks = chunkText(text, 6000);
-
-  if(chunks.length === 1){
-    const prompt = `You are an experienced college professor helping a student revise. Summarize the following study material ${lengthMap[length]}. Focus only on the key concepts and ideas a student must remember. Do not add information that isn't in the text. Return only the summary text, no preamble.\n\nTEXT:\n"""${chunks[0]}"""`;
-    return await callAI(prompt);
-  }
-
-  // Map step: summarize each chunk
-  const partial = [];
-  for(const c of chunks){
-    const p = `Summarize the key ideas in the following excerpt in 3-4 sentences. Return only the summary, no preamble.\n\nEXCERPT:\n"""${c}"""`;
-    partial.push(await callAI(p));
-  }
-  // Reduce step: combine
-  const reducePrompt = `You are an experienced college professor. Combine the following partial summaries of one document into a single coherent summary ${lengthMap[length]}. Remove repetition. Return only the final summary.\n\nPARTIAL SUMMARIES:\n"""${partial.join("\n\n")}"""`;
-  return await callAI(reducePrompt);
+  const prompt = `You are an experienced college professor helping a student revise. Summarize the following study material ${lengthMap[length]}. Focus only on the key concepts and ideas a student must remember. Do not add information that isn't in the text. Return only the summary text, no preamble.\n\nTEXT:\n"""${sampleText(text)}"""`;
+  return await callAI(prompt);
 }
 
 // Structured-output prompting for key points
 async function generateKeyPoints(text, length){
   const countMap = { short: "6-8", medium: "8-10", long: "10-14" };
-  const prompt = `Extract the ${countMap[length]} most important key points from the study material below, suitable for quick exam revision. Return ONLY a valid JSON array of short strings (each one key point), with no markdown formatting, no code fences, and no extra commentary.\n\nTEXT:\n"""${text.slice(0, 8000)}"""`;
+  const prompt = `Extract the ${countMap[length]} most important key points from the study material below, suitable for quick exam revision. Return ONLY a valid JSON array of short strings (each one key point), with no markdown formatting, no code fences, and no extra commentary.\n\nTEXT:\n"""${sampleText(text)}"""`;
   const raw = await callAI(prompt);
   try{
     return JSON.parse(stripCodeFence(raw));
@@ -358,7 +371,7 @@ async function generateKeyPoints(text, length){
 
 // Chain-of-thought prompting for important questions
 async function generateQuestions(text, count){
-  const prompt = `You are creating exam preparation material. First silently identify the ${count} most important, exam-worthy concepts in the study material below. Then, for each concept, frame one clear important question and write a concise model answer (2-4 sentences) based only on the material.\n\nReturn ONLY a valid JSON array with no markdown formatting, no code fences, and no extra commentary, in this exact shape:\n[{"question": "...", "answer": "..."}]\n\nTEXT:\n"""${text.slice(0, 8000)}"""`;
+  const prompt = `You are creating exam preparation material. First silently identify the ${count} most important, exam-worthy concepts in the study material below. Then, for each concept, frame one clear important question and write a concise model answer (2-4 sentences) based only on the material.\n\nReturn ONLY a valid JSON array with no markdown formatting, no code fences, and no extra commentary, in this exact shape:\n[{"question": "...", "answer": "..."}]\n\nTEXT:\n"""${sampleText(text)}"""`;
   const raw = await callAI(prompt);
   try{
     return JSON.parse(stripCodeFence(raw));
@@ -388,9 +401,12 @@ async function generateNotes(){
   showLoading();
 
   try{
-    const summary = await generateSummary(text, length);
-    const keypoints = await generateKeyPoints(text, length);
-    const questions = await generateQuestions(text, qCount);
+    setProgress("Generating summary, key points and questions...");
+    const [summary, keypoints, questions] = await Promise.all([
+      generateSummary(text, length),
+      generateKeyPoints(text, length),
+      generateQuestions(text, qCount)
+    ]);
     results = { summary, keypoints, questions };
     document.getElementById('nbTabs').style.display = 'flex';
     document.getElementById('exportTxt').disabled = false;
