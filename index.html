@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Study Notes Generator</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <style>
@@ -70,6 +71,7 @@
     background:#FFFEFB;color:var(--ink);
   }
   .drop{
+    display:block;
     border:1.5px dashed var(--paper-line);border-radius:10px;padding:22px 12px;text-align:center;
     cursor:pointer;background:#FFFEFB;transition:border-color .15s;
   }
@@ -249,6 +251,7 @@ function switchInputTab(mode){
   document.getElementById('tabPaste').classList.toggle('active', mode==='paste');
   document.getElementById('uploadPane').style.display = mode==='upload' ? 'block' : 'none';
   document.getElementById('pastePane').style.display = mode==='paste' ? 'block' : 'none';
+  clearError();
 }
 
 function switchOutTab(tab){
@@ -260,6 +263,8 @@ function switchOutTab(tab){
 document.getElementById('fileInput').addEventListener('change', async (e)=>{
   const file = e.target.files[0];
   if(!file) return;
+  sourceText = "";
+  clearError();
   document.getElementById('fileName').textContent = "Reading " + file.name + " ...";
   try{
     sourceText = await extractPdfText(file);
@@ -406,6 +411,12 @@ async function generateQuestions(text, count){
 async function generateNotes(){
   clearError();
 
+  // No PDF chosen yet
+  if(currentInputMode === 'upload' && !document.getElementById('fileInput').files.length){
+    showError("Please upload a PDF first.");
+    return;
+  }
+
   const text = currentInputMode === 'upload' ? sourceText : document.getElementById('pasteText').value.trim();
 
   if(!text || text.length < 30){
@@ -436,7 +447,10 @@ async function generateNotes(){
     document.getElementById('exportMd').disabled = false;
     switchOutTab('summary');
   }catch(err){
-    showError("Generation failed: " + err.message + ". Please try again.");
+    const offline = !navigator.onLine || /failed to fetch|networkerror|load failed/i.test(err.message);
+    showError(offline
+      ? "Couldn't reach the server. Check your internet connection and try again."
+      : "Generation failed: " + err.message + ". Please try again.");
     renderEmpty();
   }finally{
     btn.disabled = false;
