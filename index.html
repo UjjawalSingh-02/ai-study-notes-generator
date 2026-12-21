@@ -186,6 +186,13 @@
         <option value="long">Detailed</option>
       </select>
 
+      <label class="small">Language</label>
+      <select id="langSelect">
+        <option value="english" selected>English</option>
+        <option value="hinglish">Hinglish (Hindi + English)</option>
+        <option value="hindi">Hindi (हिन्दी)</option>
+      </select>
+
       <label class="small">Number of questions</label>
       <select id="qCountSelect">
         <option value="5" selected>5 questions</option>
@@ -311,6 +318,18 @@ function sampleText(text, total = 6000){
   return out.join("\n...\n");
 }
 
+// Language rule appended to every prompt
+function langRule(){
+  const lang = document.getElementById('langSelect').value;
+  if(lang === 'hinglish'){
+    return "\n\nLANGUAGE: Write all the output text in Hinglish, i.e. natural Hindi written in the English (Roman) alphabet mixed with English, the way a friendly Indian college teacher explains things (example: 'Ye concept bahut important hai kyunki...'). Keep technical terms, names and code in English. Do NOT use Devanagari script. If a JSON format is requested, keep the JSON keys and structure exactly as specified and only write the values in Hinglish.";
+  }
+  if(lang === 'hindi'){
+    return "\n\nLANGUAGE: Write all the output text in simple Hindi using Devanagari script. Keep widely used technical terms in English. If a JSON format is requested, keep the JSON keys and structure exactly as specified and only write the values in Hindi.";
+  }
+  return "";
+}
+
 function setProgress(msg){
   const p = document.querySelector('#nbContent .loading p');
   if(p) p.textContent = msg;
@@ -353,14 +372,14 @@ async function generateSummary(text, length){
     long: "in 300-400 words, organized into short paragraphs by sub-topic"
   };
   const prompt = `You are an experienced college professor helping a student revise. Summarize the following study material ${lengthMap[length]}. Focus only on the key concepts and ideas a student must remember. Do not add information that isn't in the text. Return only the summary text, no preamble.\n\nTEXT:\n"""${sampleText(text)}"""`;
-  return await callAI(prompt);
+  return await callAI(prompt + langRule());
 }
 
 // Structured-output prompting for key points
 async function generateKeyPoints(text, length){
   const countMap = { short: "6-8", medium: "8-10", long: "10-14" };
   const prompt = `Extract the ${countMap[length]} most important key points from the study material below, suitable for quick exam revision. Return ONLY a valid JSON array of short strings (each one key point), with no markdown formatting, no code fences, and no extra commentary.\n\nTEXT:\n"""${sampleText(text)}"""`;
-  const raw = await callAI(prompt);
+  const raw = await callAI(prompt + langRule());
   try{
     return JSON.parse(stripCodeFence(raw));
   }catch(e){
@@ -372,7 +391,7 @@ async function generateKeyPoints(text, length){
 // Chain-of-thought prompting for important questions
 async function generateQuestions(text, count){
   const prompt = `You are creating exam preparation material. First silently identify the ${count} most important, exam-worthy concepts in the study material below. Then, for each concept, frame one clear important question and write a concise model answer (2-4 sentences) based only on the material.\n\nReturn ONLY a valid JSON array with no markdown formatting, no code fences, and no extra commentary, in this exact shape:\n[{"question": "...", "answer": "..."}]\n\nTEXT:\n"""${sampleText(text)}"""`;
-  const raw = await callAI(prompt);
+  const raw = await callAI(prompt + langRule());
   try{
     return JSON.parse(stripCodeFence(raw));
   }catch(e){
